@@ -60,13 +60,26 @@ ConfigMap and no operator error or event, so `primary_lease_created` and
 yet acquired`. After the quota was removed, neither the Lease nor the ConfigMap
 appeared within 300 seconds, because nothing requeued the healthy Cluster.
 
-Upstream report: cloudnative-pg/cloudnative-pg#12094. Outside Sieve, v1.30.2 and
-v1.31.0-rc1 release manifests did not start the Cluster under the same quota, and
-a fixed build that logs the error and continues did.
+The `cloudnative-pg-v1.30.2` profile builds release v1.30.2 (Go 1.27.4,
+client-go v0.37.2) and runs the same workload. It reuses this profile's
+operator Deployment with only the image and Sieve tag changed, and checks the
+v1.30.2 release manifest by SHA256. Results on v1.30.2 (Kubernetes v1.36.4, one
+vanilla run each): the control run passed with the Cluster Ready after about 76
+seconds. In the quota run the Cluster stayed in `Waiting for the instances to
+become active` for the full 600 seconds, with no Lease, no copied ConfigMap and
+no operator error or event, so all three checks failed. The primary logged
+`Primary lease not yet acquired`. After the quota was removed, the Cluster, the
+Lease and the ConfigMap recovered in about 13 seconds.
+
+Upstream report: cloudnative-pg/cloudnative-pg#12094. Outside Sieve, the
+v1.31.0-rc1 release manifest also did not start the Cluster under the same
+quota, and a fixed build that logs the error and continues did.
 
 ```sh
 uv run --locked sieve vanilla -c cloudnative-pg -w default-metrics-lease -r IMAGE_NAMESPACE
 SIEVE_CNPG_BLOCK_DEFAULT_MONITORING=1 uv run --locked sieve vanilla -c cloudnative-pg -w default-metrics-lease -r IMAGE_NAMESPACE
+uv run --locked sieve vanilla -c cloudnative-pg-v1.30.2 -w default-metrics-lease -r IMAGE_NAMESPACE
+SIEVE_CNPG_BLOCK_DEFAULT_MONITORING=1 uv run --locked sieve vanilla -c cloudnative-pg-v1.30.2 -w default-metrics-lease -r IMAGE_NAMESPACE
 ```
 
 ## Failover quorum configuration experiment
