@@ -24,10 +24,12 @@ changing the default does not transfer earlier plan coverage to this revision.
 Source basis: in `createPostgresClusterObjects`
 (`internal/controller/cluster_create.go`), an error from
 `createOrPatchDefaultMetrics` returns `nil`. That skips the PodMonitor, the
-FailoverQuorum object and `reconcilePrimaryLease`, and hides the error. Since
-the primary Lease (#10627, v1.30.0), the primary instance cannot start without
-it, and the instance Role only allows `get` and `update` on the Lease. The pinned
-subject has both the Lease and the early return.
+FailoverQuorum object and `reconcilePrimaryLease`, and hides the error. The
+instance Role only allows `get` and `update` on the Lease, so nothing else
+creates it. The pinned subject has the Lease (#10627) and the early return, but
+predates #11356 (v1.30.1), which makes the primary wait for the Lease before
+starting PostgreSQL. On the pinned subject the Cluster therefore becomes healthy
+without a Lease; from v1.30.1 it does not start.
 
 `default-metrics-lease` creates namespace `sieve-metrics` (not the operator
 namespace, where the copy is skipped) and a one-instance Cluster `sieve-db`.
@@ -50,9 +52,17 @@ acquired`. It then deletes the quota and records whether the Cluster, the Lease
 and the ConfigMap recover without other changes. An unready Cluster after
 `--ready-timeout` (600 seconds) is a semantic failure, not a harness timeout.
 
-Upstream report: the same failure with v1.30.2 and v1.31.0-rc1 release
-manifests, and a fixed build that logs the error and continues, were verified
-outside Sieve before this profile.
+Results on the pinned subject (Kubernetes v1.36.4, one vanilla run each): the
+control run passed. The quota run confirmed the fault, and the Cluster reported
+`Cluster in healthy state` after about 74 seconds with no Lease, no copied
+ConfigMap and no operator error or event, so `primary_lease_created` and
+`metrics_failure_reported` failed. The primary kept logging `Primary lease not
+yet acquired`. After the quota was removed, neither the Lease nor the ConfigMap
+appeared within 300 seconds, because nothing requeued the healthy Cluster.
+
+Upstream report: cloudnative-pg/cloudnative-pg#12094. Outside Sieve, v1.30.2 and
+v1.31.0-rc1 release manifests did not start the Cluster under the same quota, and
+a fixed build that logs the error and continues did.
 
 ```sh
 uv run --locked sieve vanilla -c cloudnative-pg -w default-metrics-lease -r IMAGE_NAMESPACE
