@@ -114,6 +114,10 @@ if args[:2] == ["get", "deployment"]:
         ]}
     ]}}}})
 if args[:2] == ["get", "pods"]:
+    # The operator Pod label shared by every CloudNativePG profile.
+    selector = argv[argv.index("-l") + 1] if "-l" in argv else None
+    if selector != "app.kubernetes.io/name=cloudnative-pg":
+        emit({"items": []})
     emit({"items": [{"metadata": {"name": "cnpg-0", "uid": "pod-1"},
         "status": {"containerStatuses": [{"name": "manager", "restartCount": 0}]}}]})
 if args[:1] == ["logs"]:
@@ -327,3 +331,51 @@ def test_profile_registers_the_workload_on_an_affected_subject():
     operator = (ROOT / config.controller_deployment_file_path).read_text()
     assert "MONITORING_QUERIES_CONFIGMAP" in operator
     assert "cnpg-default-monitoring" in operator
+
+
+def test_release_profile_builds_v1_30_2_with_the_shared_workload():
+    import yaml
+
+    from sieve_tool.common.config import load_controller_config
+
+    profile = ROOT / "controllers/cloudnative-pg-v1.30.2"
+    config = load_controller_config(profile)
+    base = load_controller_config(ROOT / "controllers/cloudnative-pg")
+
+    # v1.30.2 adds the start-up Lease gate (#11356), so the same fault stalls
+    # the Cluster instead of leaving it healthy without a Lease.
+    assert config.controller_name == "cloudnative-pg-v1.30.2"
+    assert config.commit == "30cca36d32328a78dc96c51db966ce629d5b72db"
+    assert config.client_go_version == "v0.37.2"
+    assert config.kubernetes_version == base.kubernetes_version
+    assert config.annotated_reconcile_functions == base.annotated_reconcile_functions
+    assert config.test_command == base.test_command
+    assert set(config.test_setting) == {"default-metrics-lease"}
+    assert config.controller_pod_label == config.controller_name
+
+    build = (profile / "build/build.sh").read_text()
+    assert "GOTOOLCHAIN=go1.27.4" in build
+    assert "buildVersion=1.30.2" in build
+    assert "SIEVE_SUBJECT_COMMIT" in build
+    assert f"-t {config.controller_image_name} " in build
+    assert (profile / "build/Dockerfile").read_bytes() == (
+        ROOT / "controllers/cloudnative-pg/build/Dockerfile"
+    ).read_bytes()
+
+    deploy = (profile / "deploy/deploy.sh").read_text()
+    assert f"cloudnative-pg/{config.commit}/releases/cnpg-1.30.2.yaml" in deploy
+    assert "ea4cc355b394e10661d30c6b409cefb19029dd973bccb76b1ed8c789985bc68c" in deploy
+
+    operator = yaml.safe_load(
+        (ROOT / config.controller_deployment_file_path).read_text()
+    )
+    template = operator["spec"]["template"]
+    assert template["metadata"]["labels"]["sievetag"] == config.controller_name
+    container = template["spec"]["containers"][0]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    assert container["image"] == f"${{SIEVE-DR}}/{config.controller_name}:${{SIEVE-DT}}"
+    assert (
+        env["OPERATOR_IMAGE_NAME"] == f"${{SIEVE-DR}}/{config.controller_name}:vanilla"
+    )
+    assert env["MONITORING_QUERIES_CONFIGMAP"] == "cnpg-default-monitoring"
+    assert container["imagePullPolicy"] == "IfNotPresent"

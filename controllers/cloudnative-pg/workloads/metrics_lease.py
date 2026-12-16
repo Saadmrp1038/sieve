@@ -80,7 +80,7 @@ class Recorder:
             "get",
             "pods",
             "-l",
-            "sievetag=cloudnative-pg",
+            "app.kubernetes.io/name=cloudnative-pg",
             "-o",
             "json",
             namespace=OPERATOR_NAMESPACE,
