@@ -19,6 +19,46 @@ snapshots, images, learned references and reports remain historical evidence.
 Future experiments must record their selected source and matching reference;
 changing the default does not transfer earlier plan coverage to this revision.
 
+## Default monitoring and primary Lease experiment
+
+Source basis: in `createPostgresClusterObjects`
+(`internal/controller/cluster_create.go`), an error from
+`createOrPatchDefaultMetrics` returns `nil`. That skips the PodMonitor, the
+FailoverQuorum object and `reconcilePrimaryLease`, and hides the error. Since
+the primary Lease (#10627, v1.30.0), the primary instance cannot start without
+it, and the instance Role only allows `get` and `update` on the Lease. The pinned
+subject has both the Lease and the early return.
+
+`default-metrics-lease` creates namespace `sieve-metrics` (not the operator
+namespace, where the copy is skipped) and a one-instance Cluster `sieve-db`.
+The control run requires a Ready Cluster, the primary Lease and the copied
+`cnpg-default-monitoring` ConfigMap.
+
+The fault run (`SIEVE_CNPG_BLOCK_DEFAULT_MONITORING=1`) first creates a
+ResourceQuota of one ConfigMap, which `kube-root-ca.crt` already uses. It polls a
+server-side dry-run ConfigMap create until the quota rejects it, and checks again
+at the end that the copy is still missing and still rejected. Checks (Kubernetes
+API and operator log only):
+
+- `primary_lease_created`
+- `cluster_ready`
+- `metrics_failure_reported` (an operator error log line or a Warning event on
+  the Cluster that names the failed copy)
+
+The workload also records whether the primary logged `Primary lease not yet
+acquired`. It then deletes the quota and records whether the Cluster, the Lease
+and the ConfigMap recover without other changes. An unready Cluster after
+`--ready-timeout` (600 seconds) is a semantic failure, not a harness timeout.
+
+Upstream report: the same failure with v1.30.2 and v1.31.0-rc1 release
+manifests, and a fixed build that logs the error and continues, were verified
+outside Sieve before this profile.
+
+```sh
+uv run --locked sieve vanilla -c cloudnative-pg -w default-metrics-lease -r IMAGE_NAMESPACE
+SIEVE_CNPG_BLOCK_DEFAULT_MONITORING=1 uv run --locked sieve vanilla -c cloudnative-pg -w default-metrics-lease -r IMAGE_NAMESPACE
+```
+
 ## Failover quorum configuration experiment
 
 `failover-quorum-update` uses three dedicated Kind workers, one PostgreSQL
