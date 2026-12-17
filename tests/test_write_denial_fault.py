@@ -91,7 +91,11 @@ def test_policy_denies_only_the_operator_and_named_object():
         "object.metadata.name) == 'cnpg-default-monitoring'"
     ) in target
     assert spec["validations"] == [
-        {"expression": "false", "message": "sieve write denial monitoring-at-start"}
+        {
+            "expression": "false",
+            "message": "sieve write denial monitoring-at-start",
+            "reason": "Invalid",
+        }
     ]
     assert binding["spec"] == {
         "policyName": "sieve-write-denial-monitoring-at-start",
@@ -222,3 +226,22 @@ def test_extra_users_are_denied_alongside_the_operator():
 def test_rejects_unsafe_or_duplicate_extra_users(users):
     with pytest.raises(ValidationError):
         configmap_case(extra_users=users)
+
+
+@pytest.mark.parametrize("reason", ["Invalid", "Forbidden"])
+def test_policy_sets_the_denial_reason(reason):
+    policy, _ = policy_manifests(configmap_case(reason=reason), OPERATOR, "Deny")
+
+    assert policy["spec"]["validations"] == [
+        {
+            "expression": "false",
+            "message": "sieve write denial monitoring-at-start",
+            "reason": reason,
+        }
+    ]
+
+
+def test_reason_defaults_to_the_admission_policy_default_and_is_limited():
+    assert configmap_case().reason == "Invalid"
+    with pytest.raises(ValidationError):
+        configmap_case(reason="NotFound")

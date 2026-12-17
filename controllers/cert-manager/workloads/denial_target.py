@@ -4,14 +4,12 @@ cert-manager returns its Secret write errors, so this profile is the negative
 control: a denied update of the issued Secret should surface and recover.
 """
 
-import time
-from collections.abc import Callable
 from typing import Any
 
 from workload import CertManagerTarget
 
 from sieve_tool.faults.write_denial import DenialCase
-from sieve_tool.testing.write_denial import OperatorRef, WorkloadError
+from sieve_tool.testing.write_denial import OperatorRef, wait_until
 
 NAMESPACE = "default"
 TARGET = CertManagerTarget()
@@ -71,7 +69,7 @@ class CertManagerAdapter:
         return None
 
     def create_parent(self, case: DenialCase, api: Any) -> None:
-        TARGET.setup(_wait)
+        TARGET.setup(wait_until)
 
     def parent(self, case: DenialCase, api: Any) -> dict[str, Any] | None:
         result: dict[str, Any] | None = api.get("certificate", TARGET.name, NAMESPACE)
@@ -102,15 +100,6 @@ class CertManagerAdapter:
                 "child_after": api.get("secret", TARGET.name, NAMESPACE),
             }
         )
-
-
-def _wait(predicate: Callable[[], bool], description: str) -> None:
-    """The child_repair Wait signature, bounded to the default ready timeout."""
-    end = time.monotonic() + 300
-    while not predicate():
-        if time.monotonic() >= end:
-            raise WorkloadError(f"timed out waiting for {description}")
-        time.sleep(2)
 
 
 ADAPTER = CertManagerAdapter()

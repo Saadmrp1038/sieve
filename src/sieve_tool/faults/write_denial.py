@@ -95,6 +95,9 @@ class DenialCase(Model):
     # The parent must not report ready while one of these writes is denied.
     required: bool = False
     deny_seconds: float = Field(default=120, gt=0, le=3600)
+    # The status reason the API server returns: Invalid (422) is the admission
+    # policy default; Forbidden (403) matches webhook policy engines and quota.
+    reason: Literal["Invalid", "Forbidden"] = "Invalid"
     description: str = ""
 
     @field_validator("deny_seconds")
@@ -232,7 +235,9 @@ def policy_manifests(
                     ),
                 },
             ],
-            "validations": [{"expression": "false", "message": case.message}],
+            "validations": [
+                {"expression": "false", "message": case.message, "reason": case.reason}
+            ],
         },
     }
     binding = {

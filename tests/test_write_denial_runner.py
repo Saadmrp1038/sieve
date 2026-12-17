@@ -596,3 +596,12 @@ def test_main_rejects_unknown_cases_and_bad_limits(tmp_path, capsys):
         main(["write-denial-widget-update", output, "--poll-seconds", "0"], adapter)
     with pytest.raises(SystemExit):
         main(["something-else", output], adapter)
+
+
+def test_wait_until_returns_once_true_and_raises_on_timeout():
+    from sieve_tool.testing.write_denial import WorkloadError, wait_until
+
+    calls = iter([False, True])
+    wait_until(lambda: next(calls), "second call", timeout=5, poll_seconds=0.01)
+    with pytest.raises(WorkloadError, match="timed out waiting for never"):
+        wait_until(lambda: False, "never", timeout=0.05, poll_seconds=0.01)

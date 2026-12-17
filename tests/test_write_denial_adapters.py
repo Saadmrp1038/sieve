@@ -10,7 +10,14 @@ import yaml
 from sieve_tool.faults.write_denial import policy_manifests
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILES = ["cloudnative-pg", "opentelemetry-operator", "cert-manager"]
+PROFILES = [
+    "cloudnative-pg",
+    "opentelemetry-operator",
+    "cert-manager",
+    "keda",
+    "prometheus-operator",
+    "external-secrets",
+]
 
 
 def load_adapter(profile):

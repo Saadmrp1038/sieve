@@ -160,6 +160,21 @@ class Kubectl(Protocol):
     ) -> Any: ...
 
 
+def wait_until(
+    predicate: Callable[[], bool],
+    description: str,
+    *,
+    timeout: float = 300,
+    poll_seconds: float = 2,
+) -> None:
+    """Adapter helper for setup steps: poll until the predicate holds."""
+    end = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() >= end:
+            raise WorkloadError(f"timed out waiting for {description}")
+        time.sleep(poll_seconds)
+
+
 class KubectlApi:
     def __init__(self, cwd: Path) -> None:
         self.cwd = cwd
