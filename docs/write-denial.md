@@ -20,6 +20,10 @@ or quota.
 | `delete` | DELETE of a child | Waits for a healthy parent, blocks, then changes or removes the parent so the child must go |
 | `status` | UPDATE of the parent's status | Waits for a healthy parent, blocks, then changes the parent |
 
+Each rule must deny its kind's operation. It may also deny other operations on the
+same target, for example CREATE in an `update` case, so an operator that deletes
+the child to get around the failed update cannot create it again.
+
 A case lists one or more rules (group, version, resource, optional `status`
 subresource, namespace, and an exact name or a `prefix*`). It also gives a
 probe write that the harness makes as the operator to prove the block.

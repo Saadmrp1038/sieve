@@ -21,7 +21,11 @@ from workload import (
 from sieve_tool.faults.write_denial import DenialCase
 from sieve_tool.testing.write_denial import OperatorRef
 
-NEW_RETENTION = "20m"
+# Prometheus 3.11+ reads retention from the config file, so a retention change
+# no longer shows in the StatefulSet. A podMetadata annotation is copied to the
+# pod template, so the change is visible there.
+TRIGGER_ANNOTATION = "sieve.dev/write-denial"
+TRIGGER_VALUE = "revision-2"
 RULE = {
     "group": "apps",
     "version": "v1",
@@ -31,16 +35,18 @@ RULE = {
 }
 
 
-def update_case(case_id: str, reason: str) -> DenialCase:
+def update_case(
+    case_id: str, reason: str, operations: tuple[str, ...] = ("UPDATE",)
+) -> DenialCase:
     return DenialCase.model_validate(
         {
             "case_id": case_id,
             "kind": "update",
             "description": (
-                f"The StatefulSet update after a retention change is denied "
-                f"with reason {reason}."
+                f"StatefulSet {' and '.join(operations)} after a podMetadata "
+                f"change is denied with reason {reason}."
             ),
-            "rules": [{**RULE, "operations": ["UPDATE"]}],
+            "rules": [{**RULE, "operations": list(operations)}],
             "probe": {"operation": "UPDATE", "name": STATEFULSET},
             "required": True,
             "reason": reason,
@@ -84,19 +90,17 @@ CASES = [
     ),
     update_case("statefulset-update", "Invalid"),
     update_case("statefulset-update-forbidden", "Forbidden"),
+    # A policy that rejects the new StatefulSet rejects its re-creation too.
+    update_case("statefulset-update-and-create", "Invalid", ("UPDATE", "CREATE")),
 ]
 
 
-def retention(statefulset: dict[str, Any] | None) -> str | None:
-    containers = (
-        (statefulset or {}).get("spec", {}).get("template", {}).get("spec", {})
-    ).get("containers") or []
-    for container in containers:
-        if container.get("name") == "prometheus":
-            for argument in container.get("args") or []:
-                if argument.startswith("--storage.tsdb.retention.time="):
-                    return str(argument.partition("=")[2])
-    return None
+def trigger_annotation(statefulset: dict[str, Any] | None) -> str | None:
+    template = (statefulset or {}).get("spec", {}).get("template", {})
+    value = (template.get("metadata", {}).get("annotations") or {}).get(
+        TRIGGER_ANNOTATION
+    )
+    return value if isinstance(value, str) else None
 
 
 class PrometheusAdapter:
@@ -138,21 +142,25 @@ class PrometheusAdapter:
 
     def trigger(self, case: DenialCase, api: Any) -> None:
         manifest = prometheus_manifest()
-        manifest["spec"]["retention"] = NEW_RETENTION
+        manifest["spec"]["podMetadata"] = {
+            "annotations": {TRIGGER_ANNOTATION: TRIGGER_VALUE}
+        }
         api.apply(manifest)
 
     def healthy(self, case: DenialCase, api: Any) -> bool:
-        expected = NEW_RETENTION if case.kind == "update" else "15m"
-        return self.baseline_ready(case, api) and (
-            retention(api.get("statefulset", STATEFULSET, NAMESPACE)) == expected
-        )
+        if not self.baseline_ready(case, api):
+            return False
+        if case.kind != "update":
+            return True
+        statefulset = api.get("statefulset", STATEFULSET, NAMESPACE)
+        return trigger_annotation(statefulset) == TRIGGER_VALUE
 
     def describe(self, case: DenialCase, api: Any) -> dict[str, Any]:
         statefulset = api.get("statefulset", STATEFULSET, NAMESPACE)
         return {
             "statefulset": statefulset is not None,
             "statefulsetUID": (statefulset or {}).get("metadata", {}).get("uid"),
-            "retention": retention(statefulset),
+            "triggerAnnotation": trigger_annotation(statefulset),
             "podReady": pod_ready(api.get("pod", POD, NAMESPACE)),
         }
 

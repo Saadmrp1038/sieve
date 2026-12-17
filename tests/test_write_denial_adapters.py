@@ -141,3 +141,48 @@ def test_argo_recovery_is_a_completed_promotion_to_revision_two():
             served="revision-1",
         )
     )
+
+
+class StatefulSetApi:
+    def __init__(self, annotations):
+        self.annotations = annotations
+
+    def get(self, kind, name, namespace):
+        if kind != "statefulset":
+            return None
+        return {"spec": {"template": {"metadata": {"annotations": self.annotations}}}}
+
+
+def test_prometheus_update_recovery_reads_the_pod_template_annotation():
+    module = load_module("prometheus-operator")
+    adapter = module.ADAPTER
+    update = next(c for c in adapter.cases() if c.case_id == "statefulset-update")
+    create = next(c for c in adapter.cases() if c.case_id == "statefulset-create")
+    adapter.baseline_ready = lambda case, api: True
+
+    marked = StatefulSetApi({module.TRIGGER_ANNOTATION: module.TRIGGER_VALUE})
+    unmarked = StatefulSetApi({"kubectl.kubernetes.io/default-container": "x"})
+
+    assert adapter.healthy(update, marked)
+    assert not adapter.healthy(update, unmarked)
+    assert adapter.healthy(create, unmarked)
+    assert adapter.describe(update, marked)["triggerAnnotation"] == module.TRIGGER_VALUE
+
+    manifests = []
+    adapter.trigger(
+        update, type("Api", (), {"apply": lambda self, m: manifests.append(m)})()
+    )
+    assert manifests[0]["spec"]["podMetadata"]["annotations"] == {
+        module.TRIGGER_ANNOTATION: module.TRIGGER_VALUE
+    }
+
+
+def test_prometheus_has_a_case_that_also_denies_the_recreate():
+    adapter = load_adapter("prometheus-operator")
+    case = next(
+        c for c in adapter.cases() if c.case_id == "statefulset-update-and-create"
+    )
+
+    assert case.kind == "update" and case.reason == "Invalid" and case.required
+    assert sorted(case.rules[0].operations) == ["CREATE", "UPDATE"]
+    assert case.probe.operation == "UPDATE"

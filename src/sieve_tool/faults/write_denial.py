@@ -118,8 +118,10 @@ class DenialCase(Model):
     def consistent(self) -> Self:
         expected = KIND_OPERATION[self.kind]
         for rule in self.rules:
-            if rule.operations != [expected]:
-                raise ValueError(f"{self.kind} cases deny only {expected}")
+            # A rule may also deny other operations on the same target, such as
+            # the re-creation that follows a failed update.
+            if expected not in rule.operations:
+                raise ValueError(f"{self.kind} cases must deny {expected}")
             if (rule.subresource == "status") != (self.kind == "status"):
                 raise ValueError("only status cases deny the status subresource")
         if self.probe.rule >= len(self.rules):

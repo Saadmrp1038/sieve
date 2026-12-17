@@ -256,3 +256,45 @@ def test_reason_defaults_to_the_admission_policy_default_and_is_limited():
     assert configmap_case().reason == "Invalid"
     with pytest.raises(ValidationError):
         configmap_case(reason="NotFound")
+
+
+def update_rule(operations):
+    return {
+        "version": "v1",
+        "resource": "configmaps",
+        "namespace": "sieve-denial",
+        "name": "cnpg-default-monitoring",
+        "operations": operations,
+    }
+
+
+def test_a_case_may_also_deny_other_operations_on_its_target():
+    denial_case = configmap_case(
+        kind="update",
+        rules=[update_rule(["UPDATE", "CREATE"])],
+        probe={"operation": "UPDATE", "name": "cnpg-default-monitoring"},
+    )
+    policy, _ = policy_manifests(denial_case, OPERATOR, "Deny")
+
+    rule = policy["spec"]["matchConstraints"]["resourceRules"][0]
+    assert rule["operations"] == ["UPDATE", "CREATE"]
+
+
+def test_a_case_must_deny_its_own_operation():
+    with pytest.raises(ValidationError, match="update cases must deny UPDATE"):
+        configmap_case(
+            kind="update",
+            rules=[update_rule(["CREATE"])],
+            probe={
+                "operation": "CREATE",
+                "name": "cnpg-default-monitoring",
+                "manifest": {
+                    "apiVersion": "v1",
+                    "kind": "ConfigMap",
+                    "metadata": {
+                        "name": "cnpg-default-monitoring",
+                        "namespace": "sieve-denial",
+                    },
+                },
+            },
+        )
