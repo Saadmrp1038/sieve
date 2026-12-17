@@ -84,12 +84,14 @@ def test_policy_denies_only_the_operator_and_named_object():
     ]
     conditions = {item["name"]: item["expression"] for item in spec["matchConditions"]}
     assert conditions["operator"] == f"request.userInfo.username == '{OPERATOR}'"
-    target = conditions["target"]
-    assert "request.namespace == 'sieve-denial'" in target
-    assert (
-        "(request.operation == 'DELETE' ? oldObject.metadata.name : "
-        "object.metadata.name) == 'cnpg-default-monitoring'"
-    ) in target
+    # subResource is absent, not empty, on main-resource requests, so it must
+    # be guarded; request.name is set for CREATE, UPDATE and DELETE alike.
+    assert conditions["target"] == (
+        "(request.resource.group == '' && request.resource.resource == 'configmaps'"
+        " && (has(request.subResource) ? request.subResource : '') == ''"
+        " && request.namespace == 'sieve-denial'"
+        " && request.name == 'cnpg-default-monitoring')"
+    )
     assert spec["validations"] == [
         {
             "expression": "false",
@@ -113,8 +115,17 @@ def test_status_case_targets_the_status_subresource_by_prefix():
     assert rule["resources"] == ["widgets/status"]
     assert rule["apiGroups"] == ["probe.sieve.dev"]
     target = policy["spec"]["matchConditions"][1]["expression"]
-    assert "request.subResource == 'status'" in target
-    assert ".startsWith('w')" in target
+    assert "(has(request.subResource) ? request.subResource : '') == 'status'" in target
+    assert "request.name.startsWith('w')" in target
+
+
+def test_policy_reads_subresource_only_behind_has():
+    for denial_case in (configmap_case(), status_case()):
+        policy, _ = policy_manifests(denial_case, OPERATOR, "Deny")
+        target = policy["spec"]["matchConditions"][1]["expression"]
+        bare = target.replace("has(request.subResource) ? request.subResource", "")
+        assert "subResource" not in bare
+        assert "object" not in target.lower().replace("request", "")
 
 
 def test_python_match_mirrors_the_policy_scope():

@@ -175,15 +175,18 @@ def matches(
 
 
 def _rule_expression(rule: DenialRule) -> str:
-    name = "(request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name)"
+    # request.name is set for CREATE, UPDATE and DELETE. request.subResource is
+    # absent on main-resource requests, and reading it unguarded is an
+    # evaluation error, which failurePolicy Fail turns into an unmarked denial.
     if rule.name.endswith("*"):
-        name_test = f"{name}.startsWith('{rule.name[:-1]}')"
+        name_test = f"request.name.startsWith('{rule.name[:-1]}')"
     else:
-        name_test = f"{name} == '{rule.name}'"
+        name_test = f"request.name == '{rule.name}'"
     parts = [
         f"request.resource.group == '{rule.group}'",
         f"request.resource.resource == '{rule.resource}'",
-        f"request.subResource == '{rule.subresource}'",
+        "(has(request.subResource) ? request.subResource : '')"
+        f" == '{rule.subresource}'",
         f"request.namespace == '{rule.namespace or ''}'",
         name_test,
     ]
