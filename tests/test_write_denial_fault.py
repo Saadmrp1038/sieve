@@ -192,3 +192,33 @@ def test_recognizes_the_api_server_denial_text():
     )
     assert denied(text, case)
     assert not denied("configmaps is forbidden: exceeded quota", case)
+
+
+GC = "system:serviceaccount:kube-system:generic-garbage-collector"
+
+
+def test_extra_users_are_denied_alongside_the_operator():
+    denial_case = configmap_case(extra_users=[GC])
+    policy, _ = policy_manifests(denial_case, OPERATOR, "Deny")
+
+    condition = policy["spec"]["matchConditions"][0]["expression"]
+    assert condition == f"request.userInfo.username in ['{OPERATOR}', '{GC}']"
+    common = {
+        "operator_username": OPERATOR,
+        "operation": "CREATE",
+        "group": "",
+        "resource": "configmaps",
+        "subresource": "",
+        "namespace": "sieve-denial",
+        "name": "cnpg-default-monitoring",
+    }
+    assert matches(denial_case, username=GC, **common)
+    assert not matches(denial_case, username="kubernetes-admin", **common)
+
+
+@pytest.mark.parametrize(
+    "users", [["kubernetes-admin"], [GC, GC], ["system:serviceaccount:a:b'||'"]]
+)
+def test_rejects_unsafe_or_duplicate_extra_users(users):
+    with pytest.raises(ValidationError):
+        configmap_case(extra_users=users)

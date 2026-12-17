@@ -87,6 +87,11 @@ class DenialCase(Model):
     kind: CaseKind
     rules: Annotated[list[DenialRule], Field(min_length=1, max_length=8)]
     probe: ProbeWrite
+    # Other service accounts denied the same writes, such as the garbage
+    # collector when the operator relies on owner references for deletion.
+    extra_users: Annotated[
+        list[Annotated[str, Field(pattern=rf"^{USERNAME}$")]], Field(max_length=4)
+    ] = []
     # The parent must not report ready while one of these writes is denied.
     required: bool = False
     deny_seconds: float = Field(default=120, gt=0, le=3600)
@@ -98,6 +103,13 @@ class DenialCase(Model):
         if not math.isfinite(value):
             raise ValueError("deny_seconds must be finite")
         return value
+
+    @field_validator("extra_users")
+    @classmethod
+    def distinct_users(cls, values: list[str]) -> list[str]:
+        if len(set(values)) != len(values):
+            raise ValueError("extra_users must be unique")
+        return values
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
@@ -146,7 +158,7 @@ def matches(
     name: str,
 ) -> bool:
     """Python form of the generated match conditions, used by tests and docs."""
-    if username != operator_username:
+    if username != operator_username and username not in case.extra_users:
         return False
     return any(
         operation in rule.operations
@@ -180,6 +192,15 @@ def policy_manifests(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     if not re.fullmatch(USERNAME, operator_username):
         raise ValueError("operator user must be a service account user name")
+    users = [operator_username, *case.extra_users]
+    if len(users) == 1:
+        user_test = f"request.userInfo.username == '{operator_username}'"
+    else:
+        user_test = (
+            "request.userInfo.username in ["
+            + ", ".join(f"'{user}'" for user in users)
+            + "]"
+        )
     resource_rules = [
         {
             "apiGroups": [rule.group],
@@ -202,7 +223,7 @@ def policy_manifests(
             "matchConditions": [
                 {
                     "name": "operator",
-                    "expression": f"request.userInfo.username == '{operator_username}'",
+                    "expression": user_test,
                 },
                 {
                     "name": "target",
