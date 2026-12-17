@@ -101,5 +101,15 @@ class CertManagerAdapter:
             }
         )
 
+    def describe(self, case: DenialCase, api: Any) -> dict[str, Any]:
+        secret = api.get("secret", TARGET.name, NAMESPACE)
+        return {
+            "secret": None
+            if secret is None
+            else secret["metadata"]
+            .get("annotations", {})
+            .get("cert-manager.io/alt-names")
+        }
+
 
 ADAPTER = CertManagerAdapter()

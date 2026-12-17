@@ -161,6 +161,23 @@ class Kubectl(Protocol):
     ) -> Any: ...
 
 
+def _final_view(case: DenialCase, adapter: DenialAdapter, api: Any) -> Resource:
+    """The parent's status and the adapter's view of its children, for triage."""
+    view: Resource = {}
+    try:
+        parent = adapter.parent(case, api)
+        view["parentStatus"] = None if parent is None else parent.get("status")
+    except Exception as error:
+        view["parentStatus"] = {"error": f"{type(error).__name__}: {error}"}
+    describe = getattr(adapter, "describe", None)
+    if describe is not None:
+        try:
+            view["adapter"] = describe(case, api)
+        except Exception as error:
+            view["adapter"] = {"error": f"{type(error).__name__}: {error}"}
+    return view
+
+
 def wait_until(
     predicate: Callable[[], bool],
     description: str,
@@ -499,7 +516,10 @@ def run_case(
             recovered = stable(
                 lambda: adapter.healthy(case, api), options.recovery_timeout, "recovery"
             )
-            evidence["recovery"] = {"recovered": recovered}
+            evidence["recovery"] = {
+                "recovered": recovered,
+                "final": _final_view(case, adapter, api),
+            }
             if before_lift <= after_proof:
                 verdict = "not_exercised"
             else:

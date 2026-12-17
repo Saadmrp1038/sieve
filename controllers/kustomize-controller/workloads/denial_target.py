@@ -292,5 +292,12 @@ class KustomizeControllerAdapter:
             and victim_ok
         )
 
+    def describe(self, case: DenialCase, api: Any) -> dict[str, Any]:
+        anchor = api.get("configmap", ANCHOR, NAMESPACE)
+        return {
+            "victim": api.get("configmap", VICTIM, NAMESPACE) is not None,
+            "anchor": None if anchor is None else anchor.get("data"),
+        }
+
 
 ADAPTER = KustomizeControllerAdapter()

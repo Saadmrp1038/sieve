@@ -148,6 +148,17 @@ class ArgoRolloutsAdapter:
         sample = observe("write-denial-healthy")
         return revision_two_serving(sample) and healthy_phase(sample.get("rollout"))
 
+    def describe(self, case: DenialCase, api: Any) -> dict[str, Any]:
+        sample = observe("write-denial-describe")
+        status = (sample.get("rollout") or {}).get("status", {})
+        return {
+            "stableRS": status.get("stableRS"),
+            "currentPodHash": status.get("currentPodHash"),
+            "activeHash": sample.get("activeHash"),
+            "activeRevision": sample.get("activeRevision"),
+            "service": sample.get("service"),
+        }
+
 
 def namespaced(manifest: dict[str, Any]) -> dict[str, Any]:
     return {**manifest, "metadata": {**manifest["metadata"], "namespace": NAMESPACE}}

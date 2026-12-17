@@ -148,5 +148,13 @@ class ExternalSecretsAdapter:
             == base64.b64encode(value.encode()).decode()
         )
 
+    def describe(self, case: DenialCase, api: Any) -> dict[str, Any]:
+        child = api.get("secret", NAME, NAMESPACE)
+        marker = (child or {}).get("data", {}).get("marker")
+        return {
+            "secret": child is not None,
+            "marker": None if marker is None else base64.b64decode(marker).decode(),
+        }
+
 
 ADAPTER = ExternalSecretsAdapter()

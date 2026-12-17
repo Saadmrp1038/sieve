@@ -150,5 +150,14 @@ class OpenTelemetryAdapter:
             and controller_owner(statefulset) == uid(children[1])
         )
 
+    def describe(self, case: DenialCase, api: Any) -> dict[str, Any]:
+        return {
+            "parentUID": uid(self.parent(case, api)),
+            "collectorOwners": {
+                name: controller_owner(api.get(COLLECTOR_RESOURCE, name, NAMESPACE))
+                for name in (AGENT, CLUSTER)
+            },
+        }
+
 
 ADAPTER = OpenTelemetryAdapter()

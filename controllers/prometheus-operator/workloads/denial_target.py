@@ -147,5 +147,14 @@ class PrometheusAdapter:
             retention(api.get("statefulset", STATEFULSET, NAMESPACE)) == expected
         )
 
+    def describe(self, case: DenialCase, api: Any) -> dict[str, Any]:
+        statefulset = api.get("statefulset", STATEFULSET, NAMESPACE)
+        return {
+            "statefulset": statefulset is not None,
+            "statefulsetUID": (statefulset or {}).get("metadata", {}).get("uid"),
+            "retention": retention(statefulset),
+            "podReady": pod_ready(api.get("pod", POD, NAMESPACE)),
+        }
+
 
 ADAPTER = PrometheusAdapter()

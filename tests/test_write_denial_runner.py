@@ -312,6 +312,10 @@ class WidgetAdapter:
         else:
             parent["spec"]["size"] += 1
 
+    def describe(self, denial_case, api):
+        child = self.world.objects.get(("configmap", CHILD))
+        return {"child": None if child is None else child["data"]}
+
     def healthy(self, denial_case, api):
         parent = self.parent(denial_case, api)
         if not self.parent_ready(denial_case, parent):
@@ -648,3 +652,34 @@ def test_ready_that_outlasts_the_grace_is_false_ready(tmp_path):
 
     assert evidence["verdict"] == "strong_finding"
     assert outcome(output)["no_false_ready"] is False
+
+
+def test_recovery_records_the_final_parent_status_and_adapter_view(tmp_path):
+    _, _, evidence, _ = execute(tmp_path, "no-retry", case("create-at-start"))
+
+    final = evidence["recovery"]["final"]
+    assert final["parentStatus"] == {"ready": True, "observedGeneration": 1}
+    assert final["adapter"] == {"child": None}
+
+
+def test_describe_is_optional_and_its_errors_are_recorded(tmp_path):
+    class Plain(WidgetAdapter):
+        def describe(self, denial_case, api):
+            raise RuntimeError("boom")
+
+    world = World("good", case("update"))
+    output = tmp_path / "results/workload.log"
+    output.parent.mkdir(parents=True)
+    run_case(
+        case("update"),
+        Plain(world),
+        FakeApi(world),
+        output,
+        options=RunOptions(
+            ready_timeout=60, recovery_timeout=60, stable_seconds=3, poll_seconds=1
+        ),
+        clock=world.clock,
+    )
+    evidence = json.loads((output.parent / "write-denial.json").read_text())
+    assert evidence["verdict"] == "passed"
+    assert evidence["recovery"]["final"]["adapter"] == {"error": "RuntimeError: boom"}

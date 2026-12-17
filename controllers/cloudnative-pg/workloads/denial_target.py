@@ -153,5 +153,12 @@ class CloudNativePGAdapter:
             and api.get("configmap", MONITORING, NAMESPACE) is not None
         )
 
+    def describe(self, case: DenialCase, api: Any) -> dict[str, Any]:
+        return {
+            "lease": api.get("lease", CLUSTER, NAMESPACE) is not None,
+            "monitoringConfigMap": api.get("configmap", MONITORING, NAMESPACE)
+            is not None,
+        }
+
 
 ADAPTER = CloudNativePGAdapter()

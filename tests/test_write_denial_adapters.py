@@ -80,3 +80,22 @@ def test_adapter_cases_build_policies(profile):
         policy, binding = policy_manifests(case, adapter.operator_username, "Deny")
         assert binding["spec"]["validationActions"] == ["Deny"]
         assert policy["metadata"]["name"] == case.policy_name
+
+
+class EmptyApi:
+    """Every object is missing."""
+
+    def get(self, kind, name, namespace=None):
+        return None
+
+
+# argo-rollouts and helm-controller describe through their workloads' observe(),
+# which calls kubectl directly.
+@pytest.mark.parametrize(
+    "profile", [p for p in PROFILES if p not in ("argo-rollouts", "helm-controller")]
+)
+def test_describe_handles_missing_children(profile):
+    adapter = load_adapter(profile)
+    for case in adapter.cases():
+        view = adapter.describe(case, EmptyApi())
+        assert isinstance(view, dict) and view

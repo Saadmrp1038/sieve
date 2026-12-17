@@ -130,5 +130,8 @@ class KedaAdapter:
             and deployment_ready(api.get("deployment", name, NAMESPACE), 2)
         )
 
+    def describe(self, case: DenialCase, api: Any) -> dict[str, Any]:
+        return {"hpaTarget": hpa_target(api.get("hpa", HPA, NAMESPACE))}
+
 
 ADAPTER = KedaAdapter()

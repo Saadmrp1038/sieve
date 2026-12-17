@@ -87,6 +87,9 @@ Put `denial_target.py` in the profile's `workloads` directory and expose
 - `cases()`, `prepare`, `create_parent`, `parent`, `parent_ready`,
   `baseline_ready`, `trigger`, and `healthy`, as described in
   `src/sieve_tool/testing/write_denial.py`
+- optionally `describe(case, api)`: a small dict naming the state of the
+  children `healthy` checks. The runner records it with the parent's final
+  status under `recovery.final`, so a failed recovery shows what was missing.
 
 Then dispatch the workloads from the profile's `workload.py`:
 

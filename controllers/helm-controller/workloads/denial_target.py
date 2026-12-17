@@ -205,5 +205,19 @@ class HelmControllerAdapter:
             return self.baseline_ready(case, api)
         return converged(observe("write-denial-healthy"), REVISION_2, VERSION_2)
 
+    def describe(self, case: DenialCase, api: Any) -> dict[str, Any]:
+        sample = observe("write-denial-describe")
+        storage = sample.get("storage") or []
+        return {
+            "storage": [
+                (item.get("version"), item.get("status"), item.get("chartVersion"))
+                for item in storage
+            ],
+            "content": (sample.get("configMap") or {})
+            .get("data", {})
+            .get("index.html"),
+            "service": sample.get("service"),
+        }
+
 
 ADAPTER = HelmControllerAdapter()
