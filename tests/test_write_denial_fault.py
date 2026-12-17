@@ -1,0 +1,194 @@
+"""Write-denial cases, generated admission policies and denial accounting."""
+
+import math
+
+import pytest
+from pydantic import ValidationError
+
+from sieve_tool.faults.write_denial import (
+    DenialCase,
+    denial_count,
+    denied,
+    matches,
+    policy_manifests,
+)
+
+OPERATOR = "system:serviceaccount:default:cnpg-manager"
+
+
+def configmap_case(**overrides):
+    value = {
+        "case_id": "monitoring-at-start",
+        "kind": "create-at-start",
+        "rules": [
+            {
+                "version": "v1",
+                "resource": "configmaps",
+                "namespace": "sieve-denial",
+                "name": "cnpg-default-monitoring",
+                "operations": ["CREATE"],
+            }
+        ],
+        "probe": {
+            "operation": "CREATE",
+            "name": "cnpg-default-monitoring",
+            "manifest": {
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": {
+                    "name": "cnpg-default-monitoring",
+                    "namespace": "sieve-denial",
+                },
+            },
+        },
+    }
+    value.update(overrides)
+    return DenialCase.model_validate(value)
+
+
+def status_case():
+    return DenialCase.model_validate(
+        {
+            "case_id": "widget-status",
+            "kind": "status",
+            "rules": [
+                {
+                    "group": "probe.sieve.dev",
+                    "version": "v1",
+                    "resource": "widgets",
+                    "subresource": "status",
+                    "namespace": "default",
+                    "name": "w*",
+                    "operations": ["UPDATE"],
+                }
+            ],
+            "probe": {"operation": "UPDATE", "name": "w1"},
+        }
+    )
+
+
+def test_policy_denies_only_the_operator_and_named_object():
+    policy, binding = policy_manifests(configmap_case(), OPERATOR, "Deny")
+
+    spec = policy["spec"]
+    assert policy["metadata"]["name"] == "sieve-write-denial-monitoring-at-start"
+    assert spec["failurePolicy"] == "Fail"
+    assert spec["matchConstraints"]["resourceRules"] == [
+        {
+            "apiGroups": [""],
+            "apiVersions": ["v1"],
+            "operations": ["CREATE"],
+            "resources": ["configmaps"],
+            "scope": "Namespaced",
+        }
+    ]
+    conditions = {item["name"]: item["expression"] for item in spec["matchConditions"]}
+    assert conditions["operator"] == f"request.userInfo.username == '{OPERATOR}'"
+    target = conditions["target"]
+    assert "request.namespace == 'sieve-denial'" in target
+    assert (
+        "(request.operation == 'DELETE' ? oldObject.metadata.name : "
+        "object.metadata.name) == 'cnpg-default-monitoring'"
+    ) in target
+    assert spec["validations"] == [
+        {"expression": "false", "message": "sieve write denial monitoring-at-start"}
+    ]
+    assert binding["spec"] == {
+        "policyName": "sieve-write-denial-monitoring-at-start",
+        "validationActions": ["Deny"],
+    }
+    assert policy_manifests(configmap_case(), OPERATOR, "Audit")[1]["spec"][
+        "validationActions"
+    ] == ["Audit"]
+
+
+def test_status_case_targets_the_status_subresource_by_prefix():
+    policy, _ = policy_manifests(status_case(), OPERATOR, "Deny")
+
+    rule = policy["spec"]["matchConstraints"]["resourceRules"][0]
+    assert rule["resources"] == ["widgets/status"]
+    assert rule["apiGroups"] == ["probe.sieve.dev"]
+    target = policy["spec"]["matchConditions"][1]["expression"]
+    assert "request.subResource == 'status'" in target
+    assert ".startsWith('w')" in target
+
+
+def test_python_match_mirrors_the_policy_scope():
+    case = status_case()
+    common = {
+        "operator_username": OPERATOR,
+        "operation": "UPDATE",
+        "group": "probe.sieve.dev",
+        "resource": "widgets",
+        "namespace": "default",
+    }
+
+    assert matches(case, username=OPERATOR, subresource="status", name="w1", **common)
+    assert not matches(
+        case, username="kubernetes-admin", subresource="status", name="w1", **common
+    )
+    assert not matches(case, username=OPERATOR, subresource="", name="w1", **common)
+    assert not matches(
+        case, username=OPERATOR, subresource="status", name="x1", **common
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"kind": "update"},
+        {"kind": "status"},
+        {"case_id": "Bad_ID"},
+        {"deny_seconds": 0},
+        {"deny_seconds": math.nan},
+        {"deny_seconds": math.inf},
+        {"probe": {"operation": "CREATE", "name": "other", "manifest": {}}},
+        {"probe": {"operation": "CREATE", "name": "cnpg-default-monitoring"}},
+        {
+            "rules": [
+                {
+                    "version": "v1",
+                    "resource": "configmaps",
+                    "namespace": "sieve-denial",
+                    "name": "x' || true || '",
+                    "operations": ["CREATE"],
+                }
+            ]
+        },
+    ],
+)
+def test_rejects_inconsistent_or_unsafe_cases(overrides):
+    with pytest.raises(ValidationError):
+        configmap_case(**overrides)
+
+
+def test_rejects_users_that_are_not_service_accounts():
+    with pytest.raises(ValueError):
+        policy_manifests(configmap_case(), "kubernetes-admin' || true || '", "Deny")
+
+
+METRICS = """\
+# HELP apiserver_validating_admission_policy_check_total [BETA] ...
+apiserver_validating_admission_policy_check_total{enforcement_action="audit",error_type="invalid_error",policy="sieve-write-denial-a",policy_binding="sieve-write-denial-a"} 1
+apiserver_validating_admission_policy_check_total{enforcement_action="deny",error_type="invalid_error",policy="sieve-write-denial-a",policy_binding="sieve-write-denial-a"} 8
+apiserver_validating_admission_policy_check_total{enforcement_action="deny",error_type="invalid_error",policy="sieve-write-denial-b",policy_binding="sieve-write-denial-b"} 3
+apiserver_validating_admission_policy_check_duration_seconds_count{enforcement_action="deny",error_type="invalid_error",policy="sieve-write-denial-a",policy_binding="sieve-write-denial-a"} 8
+"""
+
+
+def test_counts_only_denials_of_the_named_policy():
+    assert denial_count(METRICS, "sieve-write-denial-a") == 8
+    assert denial_count(METRICS, "sieve-write-denial-b") == 3
+    assert denial_count(METRICS, "sieve-write-denial-c") == 0
+
+
+def test_recognizes_the_api_server_denial_text():
+    case = configmap_case()
+    text = (
+        'configmaps "cnpg-default-monitoring" is forbidden: ValidatingAdmissionPolicy '
+        "'sieve-write-denial-monitoring-at-start' with binding "
+        "'sieve-write-denial-monitoring-at-start' denied request: "
+        "sieve write denial monitoring-at-start"
+    )
+    assert denied(text, case)
+    assert not denied("configmaps is forbidden: exceeded quota", case)
