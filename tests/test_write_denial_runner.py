@@ -683,3 +683,35 @@ def test_describe_is_optional_and_its_errors_are_recorded(tmp_path):
     evidence = json.loads((output.parent / "write-denial.json").read_text())
     assert evidence["verdict"] == "passed"
     assert evidence["recovery"]["final"]["adapter"] == {"error": "RuntimeError: boom"}
+
+
+def test_condition_summary_keeps_type_status_reason_and_short_message():
+    from sieve_tool.testing.write_denial import condition_summary
+
+    parent = {
+        "status": {
+            "conditions": [
+                {
+                    "type": "Ready",
+                    "status": "False",
+                    "reason": "CheckFailed",
+                    "message": "x" * 300,
+                    "lastTransitionTime": "2026-12-17T00:00:00Z",
+                },
+                {"type": "Active", "status": "True"},
+            ]
+        }
+    }
+
+    assert condition_summary(parent) == [
+        {
+            "type": "Ready",
+            "status": "False",
+            "reason": "CheckFailed",
+            "message": "x" * 200,
+        },
+        {"type": "Active", "status": "True", "reason": None, "message": None},
+    ]
+    assert condition_summary(None) is None
+    assert condition_summary({"status": {"ready": True}}) is None
+    assert condition_summary({"status": {"conditions": "bad"}}) is None

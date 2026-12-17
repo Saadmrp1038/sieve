@@ -325,6 +325,29 @@ def _uid(resource: Resource | None) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def condition_summary(resource: Resource | None) -> list[dict[str, Any]] | None:
+    """The parent's conditions, short enough to record on every sample."""
+    if resource is None:
+        return None
+    conditions = resource.get("status", {}).get("conditions")
+    if not isinstance(conditions, list):
+        return None
+    summary = []
+    for condition in conditions:
+        if not isinstance(condition, dict):
+            continue
+        message = condition.get("message")
+        summary.append(
+            {
+                "type": condition.get("type"),
+                "status": condition.get("status"),
+                "reason": condition.get("reason"),
+                "message": message[:200] if isinstance(message, str) else None,
+            }
+        )
+    return summary
+
+
 def run_case(
     case: DenialCase,
     adapter: DenialAdapter,
@@ -476,7 +499,13 @@ def run_case(
                     and clock.monotonic() - first_attempt_seen >= options.stable_seconds
                 ):
                     false_ready = True
-                sample("denied", ready=ready, attempts=attempts)
+                conditions = condition_summary(parent)
+                if conditions is None:
+                    sample("denied", ready=ready, attempts=attempts)
+                else:
+                    sample(
+                        "denied", ready=ready, attempts=attempts, conditions=conditions
+                    )
                 if clock.monotonic() >= end:
                     break
                 clock.sleep(min(options.poll_seconds, end - clock.monotonic()))
