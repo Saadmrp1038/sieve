@@ -612,7 +612,9 @@ def run_catalog(
         for name in names.split():
             if name in CATALOG_SKIP:
                 continue
-            listing = api.kubectl("get", name, "--all-namespaces", "-o", "json")
+            listing = api.kubectl(
+                "get", name, "--all-namespaces", "--show-managed-fields", "-o", "json"
+            )
             items = json.loads(listing.stdout).get("items") or []
             entries.extend(catalog_entries(name, items, adapter.field_managers))
         for entry in entries:

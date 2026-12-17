@@ -139,6 +139,7 @@ def test_report_rows_summarize_each_result(tmp_path):
     ]
     assert rows[1]["error"] == "WorkloadError: boom"
     assert rows[0]["path"].endswith("a/result")
+    assert [r["run"] for r in rows] == ["a", "b"]
 
 
 class CatalogApi:
@@ -155,9 +156,21 @@ class CatalogApi:
         if arguments[0] == "api-resources":
             return SimpleNamespace(returncode=0, stdout="\n".join(self.listing) + "\n")
         resource = arguments[1]
-        return SimpleNamespace(
-            returncode=0, stdout=json.dumps({"items": self.listing[resource]})
-        )
+        items = self.listing[resource]
+        if "--show-managed-fields" not in arguments:
+            # Real kubectl strips managedFields from get output by default.
+            items = [
+                {
+                    **item,
+                    "metadata": {
+                        k: v
+                        for k, v in item["metadata"].items()
+                        if k != "managedFields"
+                    },
+                }
+                for item in items
+            ]
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"items": items}))
 
 
 def test_catalog_workload_records_writes_and_coverage(tmp_path):
@@ -236,3 +249,4 @@ def test_denial_report_command_prints_a_table(tmp_path, capsys):
     assert main(["denial-report", "--results", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert "weak_finding" in out and "caseId" in out
+    assert out.splitlines()[0].startswith("run ")

@@ -105,6 +105,7 @@ def report_rows(root: Path) -> list[Resource]:
         checks = evidence.get("checks") or {}
         rows.append(
             {
+                "run": path.relative_to(root).parts[0],
                 "path": str(path.parent),
                 "caseId": evidence.get("caseId"),
                 "control": evidence.get("control"),
@@ -124,7 +125,15 @@ def print_report(root: Path, as_json: bool) -> int:
     if as_json:
         print(json.dumps(rows, indent=2))
         return 0
-    columns = ("caseId", "control", "verdict", "attempts", "surfaced", "recovered")
+    columns = (
+        "run",
+        "caseId",
+        "control",
+        "verdict",
+        "attempts",
+        "surfaced",
+        "recovered",
+    )
     table = [columns] + [
         tuple("-" if row[c] is None else str(row[c]) for c in columns) for row in rows
     ]
