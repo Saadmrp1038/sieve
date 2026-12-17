@@ -51,12 +51,21 @@ in the error the operator receives, so the runner can search for it.
 | --- | --- | --- |
 | `write_attempted` | The operator's denial count rose during the hold | The case is not judged (`not_exercised`) |
 | `failure_surfaced` | The message appears in an operator log line, a Warning event on the parent, or the parent's status | `weak_finding` |
-| `no_false_ready` (required cases only) | The parent never reported ready after the operator hit the block | `strong_finding` |
+| `no_false_ready` (required cases only) | The parent did not report ready once `--stable-seconds` had passed since the first denied write | `strong_finding` |
 | `recovered` | The healthy predicate held after the lift | `strong_finding` |
 
 `harness_error` covers an unproven block or lift, a failed command, an
 unready baseline, and failed cleanup. Those runs have no
 `semantic-outcome.json` and no `FINISH-SIEVE-TEST` marker.
+
+The grace in `no_false_ready` matters when the parent's ready flag does not
+track its generation: the old status can stand until the operator writes the
+failure.
+
+Each case also picks the status reason the API server returns. `Invalid`
+(422) is the admission policy default. `Forbidden` (403) is what webhook
+policy engines and ResourceQuota return. Operators can treat the two
+differently, so a case can be defined in both forms.
 
 A strong finding is a lead, not a defect claim. Before calling it a defect,
 review the operator's source and upstream history. Some writes are optional by

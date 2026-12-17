@@ -6,6 +6,7 @@ how it handles a denied write:
   silent       retries but says nothing
   no-retry     gives up on the first denial and reports ready anyway
   false-ready  logs and retries, but reports ready while the write fails
+  slow-status  like good, but writes the failed status 2 s after the first denial
   idle         never writes the child, so the denial is never exercised
   broken       never creates the child at all (control runs must fail)
 """
@@ -91,7 +92,15 @@ class FakeClock:
 class World:
     """API objects, one admission policy, and the toy operator."""
 
-    def __init__(self, mode, denial_case, *, honor_policy=True, honor_lift=True):
+    def __init__(
+        self,
+        mode,
+        denial_case,
+        *,
+        honor_policy=True,
+        honor_lift=True,
+        bump_generation=True,
+    ):
         self.mode = mode
         self.case = denial_case
         self.honor_policy = honor_policy
@@ -109,6 +118,8 @@ class World:
         self.uid = 0
         self.deleted_policy = False
         self.fail_cleanup = False
+        self.bump_generation = bump_generation
+        self.first_error_at = None
 
     # Admission ---------------------------------------------------------
     def admit(self, user, operation, group, resource, subresource, name):
@@ -138,7 +149,7 @@ class World:
 
     # Operator ------------------------------------------------------------
     def fail(self, error, parent):
-        if self.mode in ("good", "false-ready"):
+        if self.mode in ("good", "false-ready", "slow-status"):
             self.log.append((self.clock.wall(), "ERROR reconcile failed: " + error))
             self.events.append(
                 {
@@ -177,6 +188,10 @@ class World:
                     child["data"]["size"] = str(spec["size"])
         if error is not None:
             self.fail(error, parent)
+            if self.first_error_at is None:
+                self.first_error_at = self.clock.t
+            if self.mode == "slow-status" and self.clock.t < self.first_error_at + 2:
+                return
             if self.gave_up:
                 parent["status"] = {
                     "ready": True,
@@ -290,7 +305,8 @@ class WidgetAdapter:
 
     def trigger(self, denial_case, api):
         parent = self.world.objects[("widget", "w1")]
-        parent["metadata"]["generation"] += 1
+        if self.world.bump_generation:
+            parent["metadata"]["generation"] += 1
         if denial_case.kind == "delete":
             parent["spec"]["deleteChild"] = True
         else:
@@ -605,3 +621,30 @@ def test_wait_until_returns_once_true_and_raises_on_timeout():
     wait_until(lambda: next(calls), "second call", timeout=5, poll_seconds=0.01)
     with pytest.raises(WorkloadError, match="timed out waiting for never"):
         wait_until(lambda: False, "never", timeout=0.05, poll_seconds=0.01)
+
+
+def test_status_written_shortly_after_the_denial_is_not_false_ready(tmp_path):
+    """A parent whose readiness ignores generation keeps its old status until
+    the operator writes the failure; that short lag is not a false ready."""
+    code, output, evidence, _ = execute(
+        tmp_path,
+        "slow-status",
+        case("update", required=True),
+        bump_generation=False,
+    )
+
+    assert code == 0
+    assert evidence["verdict"] == "passed"
+    assert outcome(output)["no_false_ready"] is True
+
+
+def test_ready_that_outlasts_the_grace_is_false_ready(tmp_path):
+    code, output, evidence, _ = execute(
+        tmp_path,
+        "false-ready",
+        case("update", required=True),
+        bump_generation=False,
+    )
+
+    assert evidence["verdict"] == "strong_finding"
+    assert outcome(output)["no_false_ready"] is False

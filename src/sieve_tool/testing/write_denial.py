@@ -7,8 +7,9 @@ server's admission metric, and records:
 
 * failure_surfaced: the denial message reached an operator log, an event on
   the parent, or the parent's status while the block held (weak if false)
-* no_false_ready: for required writes, the parent never reported ready after
-  the operator hit the block (strong if false)
+* no_false_ready: for required writes, the parent did not report ready once
+  stable_seconds had passed since the operator first hit the block (strong if
+  false); the grace lets the operator write the failed status
 * recovered: after the lift the adapter's healthy predicate held for a stable
   window (strong if false)
 
@@ -436,6 +437,7 @@ def run_case(
 
             end = clock.monotonic() + case.deny_seconds
             false_ready = False
+            first_attempt_seen: float | None = None
             status_marker = False
             parent_uids: dict[str, str | None] = {}
             while True:
@@ -446,7 +448,16 @@ def run_case(
                     parent_uids[uid] = parent["metadata"].get("namespace")
                 if parent is not None and MARKER in json.dumps(parent.get("status")):
                     status_marker = True
-                if case.required and attempts > 0 and ready:
+                if attempts > 0 and first_attempt_seen is None:
+                    first_attempt_seen = clock.monotonic()
+                # Allow the operator stable_seconds to write the failed status;
+                # until then the parent may still show the status it had.
+                if (
+                    case.required
+                    and ready
+                    and first_attempt_seen is not None
+                    and clock.monotonic() - first_attempt_seen >= options.stable_seconds
+                ):
                     false_ready = True
                 sample("denied", ready=ready, attempts=attempts)
                 if clock.monotonic() >= end:

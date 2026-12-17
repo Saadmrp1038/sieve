@@ -17,6 +17,9 @@ PROFILES = [
     "keda",
     "prometheus-operator",
     "external-secrets",
+    "argo-rollouts",
+    "helm-controller",
+    "kustomize-controller",
 ]
 
 
