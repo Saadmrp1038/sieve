@@ -146,7 +146,18 @@ class DenialAdapter(Protocol):
 
 
 class CaseSource(DenialAdapter, Protocol):
+    # Field managers the operator writes with; empty to discover them.
+    field_managers: tuple[str, ...]
+    # The case whose setup the catalog run uses.
+    catalog_case: str
+
     def cases(self) -> Sequence[DenialCase]: ...
+
+
+class Kubectl(Protocol):
+    def kubectl(
+        self, *arguments: str, input: str | None = None, check: bool = True
+    ) -> Any: ...
 
 
 class KubectlApi:
@@ -522,6 +533,64 @@ def run_case(
     return 1
 
 
+# Objects the catalog never lists: they are records, not operator state.
+CATALOG_SKIP = ("events", "events.events.k8s.io")
+
+
+def run_catalog(
+    adapter: CaseSource,
+    api: Kubectl,
+    output: Path,
+    *,
+    options: RunOptions | None = None,
+    clock: Clock | None = None,
+) -> int:
+    """Set up the catalog case without any denial and list what was written."""
+    from sieve_tool.testing.write_catalog import catalog_entries, covering_cases
+
+    options = options or RunOptions()
+    clock = clock or SystemClock()
+    cases = list(adapter.cases())
+    case = next(c for c in cases if c.case_id == adapter.catalog_case)
+    evidence: dict[str, Any] = {"schema_version": 1, "catalogCase": case.case_id}
+    try:
+        adapter.prepare(case, api)
+        adapter.create_parent(case, api)
+        end = clock.monotonic() + options.ready_timeout
+        while not adapter.baseline_ready(case, api):
+            if clock.monotonic() >= end:
+                raise WorkloadError("catalog baseline did not become ready")
+            clock.sleep(options.poll_seconds)
+        names = api.kubectl("api-resources", "--verbs=list,get", "-o", "name").stdout
+        entries: list[Resource] = []
+        for name in names.split():
+            if name in CATALOG_SKIP:
+                continue
+            listing = api.kubectl("get", name, "--all-namespaces", "-o", "json")
+            items = json.loads(listing.stdout).get("items") or []
+            entries.extend(catalog_entries(name, items, adapter.field_managers))
+        for entry in entries:
+            entry["coveredBy"] = covering_cases(entry, cases)
+        entries.sort(
+            key=lambda e: (e["group"], e["resource"], e["namespace"] or "", e["name"])
+        )
+        evidence.update(
+            entries=entries,
+            uncovered=sum(1 for entry in entries if not entry["coveredBy"]),
+            status="completed",
+        )
+    except Exception as error:
+        evidence.update(status="error", error=f"{type(error).__name__}: {error}")
+    (output.parent / "write-catalog.json").write_text(
+        json.dumps(evidence, indent=2, sort_keys=True) + "\n"
+    )
+    if evidence["status"] == "completed":
+        output.write_text(FINISH)
+        return 0
+    output.write_text(str(evidence["error"]) + "\n")
+    return 1
+
+
 def main(argv: Sequence[str], adapter: CaseSource) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workload")
@@ -533,6 +602,17 @@ def main(argv: Sequence[str], adapter: CaseSource) -> int:
     parser.add_argument("--poll-seconds", type=float, default=2)
     parser.add_argument("--proof-timeout", type=float, default=60)
     args = parser.parse_args(argv)
+    if args.workload == "write-denial-catalog":
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with execution(log_dir=args.output.parent / "write-denial-commands"):
+            return run_catalog(
+                adapter,
+                KubectlApi(args.output.parent),
+                args.output,
+                options=RunOptions(
+                    ready_timeout=args.ready_timeout, poll_seconds=args.poll_seconds
+                ),
+            )
     selected = re.fullmatch(r"write-denial-(control-)?([a-z0-9-]+)", args.workload)
     cases = {case.case_id: case for case in adapter.cases()}
     if selected is None or selected[2] not in cases:

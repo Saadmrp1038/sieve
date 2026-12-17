@@ -86,6 +86,7 @@ files = [
     "src/sieve_tool/testing/overlap_schedule.py",
     "src/sieve_tool/testing/pruning.py",
     "src/sieve_tool/testing/write_denial.py",
+    "src/sieve_tool/testing/write_catalog.py",
 ]
 strict = true
 follow_imports = "silent"
