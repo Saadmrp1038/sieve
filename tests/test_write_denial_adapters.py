@@ -24,6 +24,10 @@ PROFILES = [
 
 
 def load_adapter(profile):
+    return load_module(profile).ADAPTER
+
+
+def load_module(profile):
     directory = ROOT / "controllers" / profile / "workloads"
     sys.path.insert(0, str(directory))
     saved = {
@@ -36,7 +40,7 @@ def load_adapter(profile):
         assert spec is not None and spec.loader is not None
         module = module_from_spec(spec)
         spec.loader.exec_module(module)
-        return module.ADAPTER
+        return module
     finally:
         sys.path.remove(str(directory))
         sys.modules.pop("workload", None)
@@ -99,3 +103,41 @@ def test_describe_handles_missing_children(profile):
     for case in adapter.cases():
         view = adapter.describe(case, EmptyApi())
         assert isinstance(view, dict) and view
+
+
+def argo_sample(*, stable, current, active, revision="revision-2", served="revision-2"):
+    return {
+        "rollout": {
+            "metadata": {"generation": 3},
+            "status": {
+                "observedGeneration": "3",
+                "phase": "Healthy",
+                "stableRS": stable,
+                "currentPodHash": current,
+            },
+        },
+        "activeHash": active,
+        "activeRevision": revision,
+        "endpointRevisions": [served],
+        "service": {"ok": True, "value": served},
+    }
+
+
+def test_argo_recovery_is_a_completed_promotion_to_revision_two():
+    module = load_module("argo-rollouts")
+    promoted = module.revision_two_promoted
+
+    # Without post-promotion analysis, revision 2 becomes stable once promoted.
+    assert promoted(argo_sample(stable="b", current="b", active="b"))
+    # Revision 2 is still being analysed, so it is not stable yet.
+    assert not promoted(argo_sample(stable="a", current="b", active="b"))
+    # The active Service still selects revision 1.
+    assert not promoted(
+        argo_sample(
+            stable="b",
+            current="b",
+            active="a",
+            revision="revision-1",
+            served="revision-1",
+        )
+    )

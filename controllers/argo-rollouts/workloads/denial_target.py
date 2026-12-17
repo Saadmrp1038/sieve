@@ -11,12 +11,12 @@ from typing import Any
 from workload import (
     ACTIVE_SERVICE,
     PREVIEW_SERVICE,
+    REVISION_2,
     REVISION_2_PATCH,
     ROLLOUT,
     initial_consistent,
     observe,
     observed_current_generation,
-    revision_two_serving,
     rollout_manifest,
     service_manifest,
 )
@@ -100,6 +100,25 @@ def healthy_phase(rollout: dict[str, Any] | None) -> bool:
     )
 
 
+def revision_two_promoted(sample: dict[str, Any]) -> bool:
+    """Revision 2 is stable and the active Service serves only it.
+
+    The denial cases run without post-promotion analysis, so a finished
+    promotion makes the new ReplicaSet stable at once.
+    """
+    rollout = sample.get("rollout")
+    status = (rollout or {}).get("status", {})
+    return bool(
+        healthy_phase(rollout)
+        and status.get("stableRS")
+        and status.get("stableRS") == status.get("currentPodHash")
+        and sample.get("activeHash") == status.get("currentPodHash")
+        and sample.get("activeRevision") == REVISION_2
+        and sample.get("endpointRevisions") == [REVISION_2]
+        and sample.get("service") == {"ok": True, "value": REVISION_2}
+    )
+
+
 class ArgoRolloutsAdapter:
     operator_username = "system:serviceaccount:default:argo-rollouts"
     operator = OperatorRef(
@@ -145,8 +164,7 @@ class ArgoRolloutsAdapter:
     def healthy(self, case: DenialCase, api: Any) -> bool:
         if case.kind == "create-at-start":
             return self.baseline_ready(case, api)
-        sample = observe("write-denial-healthy")
-        return revision_two_serving(sample) and healthy_phase(sample.get("rollout"))
+        return revision_two_promoted(observe("write-denial-healthy"))
 
     def describe(self, case: DenialCase, api: Any) -> dict[str, Any]:
         sample = observe("write-denial-describe")
